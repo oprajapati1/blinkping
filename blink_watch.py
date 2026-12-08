@@ -296,6 +296,35 @@ def event_text(kind: str, port: dict[str, Any], free: int, total: int) -> tuple[
     return f"{label} is unavailable (status: {port['status']})", count
 
 
+def merge_prev(prev: dict[str, str] | None, ports: list[dict[str, Any]]) -> dict[str, str]:
+    """Carry old statuses forward so a port missing from one response is not forgotten."""
+    return {**(prev or {}), **{p["id"]: p["status"] for p in ports}}
+
+
+def handle_ports_poll(cfg: dict[str, Any], prev: dict[str, str] | None, data: Any,
+                      seen_statuses: set[str]) -> tuple[dict[str, str], int, int]:
+    """One ports-mode poll: log, notify per event, return (new_prev, free, total)."""
+    notify_when_taken = bool(cfg.get("notify_when_taken", False))
+    teams_when_taken = bool(cfg.get("teams_when_taken", True))
+    ports = parse_ports(data, cfg.get("port_labels"))
+    free = sum(1 for p in ports if p["status"] == "AVAILABLE")
+    total = len(ports)
+    stamp = dt.datetime.now().strftime("%H:%M:%S")
+    print(f"{stamp}  {free}/{total}  " + " ".join(f"{p['label']}={p['status']}" for p in ports))
+    for p in ports:
+        if p["status"] not in seen_statuses:
+            seen_statuses.add(p["status"])
+            print(f"new status seen: {p['status']}")
+    for kind, port in port_events(prev, ports):
+        title, body = event_text(kind, port, free, total)
+        if kind == "open":
+            notify(cfg, title.removeprefix("\u26a1 "), body, priority="urgent", teams=False)
+            notify_teams(cfg, title, body, claimable=True)
+        else:
+            notify(cfg, title, body, priority="low", teams=teams_when_taken, phone=notify_when_taken)
+    return merge_prev(prev, ports), free, total
+
+
 # ---------------------------------------------------------------- notifications
 
 CLAIM_BUTTON = "🏃 I'm going (claim it)"
@@ -516,8 +545,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     cfg, spec = load(args.config, args.curl)
+    ports_mode = cfg.get("mode") == "ports"
     path = cfg.get("status_path")
-    if not path:
+    if not path and not ports_mode:
         print("Set status_path in config.json first (use the inspect command).", file=sys.stderr)
         return 2
     available = {str(v).lower() for v in cfg.get("available_values", ["available"])}
@@ -527,6 +557,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     teams_when_taken = bool(cfg.get("teams_when_taken", True))     # Teams post when taken
 
     last_free: bool | None = None
+    prev: dict[str, str] | None = None
+    seen_statuses: set[str] = set()
     auth_alerted = False
     forced_refresh = False
     errors = 0
@@ -539,6 +571,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         except Exception as e:  # a broken summary must never stop the watcher
             print(f"summary failed: {e}", file=sys.stderr)
         if not args.ignore_schedule and not in_active_window(cfg, now):
+            prev = None
             last_free = None  # reset so the first check tomorrow alerts if it is free
             time.sleep(300)
             continue
@@ -547,6 +580,16 @@ def cmd_run(args: argparse.Namespace) -> int:
             apply_token(spec, args.token)  # no-op without token.json; refreshes when near expiry
             data = send(spec)
             forced_refresh = False
+            if ports_mode:
+                prev, free_n, _total = handle_ports_poll(cfg, prev, data, seen_statuses)
+                errors = 0
+                auth_alerted = False
+                try:
+                    append_history(DEFAULT_HISTORY, now, free_n)
+                except OSError as e:
+                    print(f"history write failed: {e}", file=sys.stderr)
+                time.sleep(interval + random.uniform(-0.1, 0.1) * interval)
+                continue
             values = [str(v).lower() for v in resolve(data, path)]
             if not values:
                 raise KeyError(f"status_path '{path}' matched nothing in the response")

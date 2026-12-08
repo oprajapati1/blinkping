@@ -1,5 +1,7 @@
 """Tests for the Teams card, history log and weekly summary. Run: python3 -m unittest -v"""
+import contextlib
 import datetime as dt
+import io
 import json
 import tempfile
 import unittest
@@ -199,6 +201,57 @@ class PortEventTests(unittest.TestCase):
         p["status"] = "FAULTED"
         self.assertEqual(b.event_text("unavailable", p, 0, 4),
                          ("10.4 kW Port 2 is unavailable (status: FAULTED)", "0 of 4 free."))
+
+
+class PortsPollTests(unittest.TestCase):
+    P4 = "f198cff2-5916-4b5d-1307-1ea239ed53ab"
+
+    def data(self, p4=None):
+        chargers = [dict(c) for c in SAMPLE[0]["chargers"]]
+        if p4 is None:
+            chargers = [c for c in chargers if c["portId"] != self.P4]
+        else:
+            for c in chargers:
+                if c["portId"] == self.P4:
+                    c["status"] = p4
+        return [{"chargers": chargers}]
+
+    def poll(self, prev, data, seen=None, cfg=None):
+        with mock.patch.object(b, "notify") as n, mock.patch.object(b, "notify_teams") as nt:
+            out = b.handle_ports_poll(cfg or {}, prev, data, set() if seen is None else seen)
+        return out, n, nt
+
+    def test_first_poll_open(self):
+        (prev, free, total), n, nt = self.poll(None, SAMPLE)
+        self.assertEqual((free, total), (1, 4))
+        n.assert_called_once_with({}, "10.4 kW Port 2 is open", "1 of 4 free. Go plug in.",
+                                  priority="urgent", teams=False)
+        nt.assert_called_once_with({}, "\u26a1 10.4 kW Port 2 is open", "1 of 4 free. Go plug in.",
+                                   claimable=True)
+        self.assertEqual(prev[self.P4], "AVAILABLE")
+
+    def test_missing_port_does_not_reopen(self):
+        calls = 0
+        prev = None
+        for d in (SAMPLE, self.data(None), SAMPLE):
+            (prev, _, _), n, nt = self.poll(prev, d)
+            calls += nt.call_count
+        self.assertEqual(calls, 1)
+
+    def test_taken_is_low_priority(self):
+        prev = b.merge_prev(None, b.parse_ports(SAMPLE))
+        _, n, nt = self.poll(prev, self.data("CHARGING"))
+        self.assertEqual(n.call_args.args[1], "10.4 kW Port 2 taken")
+        self.assertEqual(n.call_args.kwargs["priority"], "low")
+
+    def test_new_status_printed_once(self):
+        seen = set()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            prev = None
+            for _ in range(2):
+                (prev, _, _), _, _ = self.poll(prev, self.data("FAULTED"), seen)
+        self.assertEqual(buf.getvalue().count("new status seen: FAULTED"), 1)
 
 
 if __name__ == "__main__":
