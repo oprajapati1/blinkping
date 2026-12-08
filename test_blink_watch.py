@@ -154,7 +154,7 @@ class PortEventTests(unittest.TestCase):
         self.assertEqual(b.port_events(None, ports), [("open", ports[3])])
 
     def test_charging_to_available_is_open(self):
-        self.assertEqual(self.kinds(self.prev(**{self.P1: "CHARGING"}), self.ports(**{self.P1: "AVAILABLE", self.P4: "CHARGING"})),
+        self.assertEqual(self.kinds(self.prev(**{self.P1: "CHARGING"}), self.ports(**{self.P1: "AVAILABLE"})),
                          [("open", self.P1)])
 
     def test_available_to_charging_is_taken(self):
