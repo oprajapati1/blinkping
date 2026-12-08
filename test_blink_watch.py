@@ -103,10 +103,6 @@ class WeeklySendTests(unittest.TestCase):
         nt.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _charger(serial, name, watts, port_id, status):
     return {"serialNumber": serial, "portName": name, "maxPower": watts,
             "portId": port_id, "status": status}
@@ -134,3 +130,7 @@ class PortParseTests(unittest.TestCase):
 
     def test_dict_response(self):
         self.assertEqual(b.parse_ports(SAMPLE[0]), b.parse_ports(SAMPLE))
+
+
+if __name__ == "__main__":
+    unittest.main()
