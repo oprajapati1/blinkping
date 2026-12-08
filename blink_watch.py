@@ -247,13 +247,16 @@ def parse_ports(data: Any, labels: dict[str, str] | None = None) -> list[dict[st
     loc = data[0] if isinstance(data, list) and data else data
     chargers = loc.get("chargers") if isinstance(loc, dict) else None
     ports: list[dict[str, Any]] = []
-    for c in chargers or []:
+    for i, c in enumerate(chargers or []):
         if not isinstance(c, dict):
             continue
-        pid = str(c.get("portId", ""))
-        kw = float(c.get("maxPower") or 0) / 1000
+        try:
+            kw = float(c.get("maxPower") or 0) / 1000
+        except (TypeError, ValueError):
+            kw = 0.0
         name = str(c.get("portName") or "")
         serial = str(c.get("serialNumber") or "")
+        pid = str(c.get("portId") or "") or (f"{serial}:{name}" if serial or name else "") or f"idx{i}"
         m = re.search(r"Port - (\d+)", name)
         if m:
             default = f"{kw:g} kW Port {m.group(1)}"
@@ -307,6 +310,8 @@ def handle_ports_poll(cfg: dict[str, Any], prev: dict[str, str] | None, data: An
     notify_when_taken = bool(cfg.get("notify_when_taken", False))
     teams_when_taken = bool(cfg.get("teams_when_taken", True))
     ports = parse_ports(data, cfg.get("port_labels"))
+    if not ports:
+        raise KeyError("no chargers in response")
     free = sum(1 for p in ports if p["status"] == "AVAILABLE")
     total = len(ports)
     stamp = dt.datetime.now().strftime("%H:%M:%S")
@@ -370,14 +375,14 @@ def notify_teams(cfg: dict[str, Any], title: str, message: str, claimable: bool 
     url = cfg.get("teams_webhook_url")
     if not url:
         return
-    card = teams_card(title, message, claimable=claimable, posted=dt.datetime.now())
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(card).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     try:
+        card = teams_card(title, message, claimable=claimable, posted=dt.datetime.now())
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(card).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
         urllib.request.urlopen(req, timeout=15).read()
     except Exception as e:  # a Teams outage must never stop the phone alerts
         print(f"[teams] post failed: {e}", file=sys.stderr)
@@ -588,7 +593,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                     append_history(DEFAULT_HISTORY, now, free_n)
                 except OSError as e:
                     print(f"history write failed: {e}", file=sys.stderr)
-                time.sleep(interval + random.uniform(-0.1, 0.1) * interval)
+                time.sleep(interval * random.uniform(1.0, 1.1))
                 continue
             values = [str(v).lower() for v in resolve(data, path)]
             if not values:
@@ -643,7 +648,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 notify(cfg, "Blink watcher failing", f"5 errors in a row. Last: {e}")
 
         backoff = min(interval * (2 ** min(errors, 4)), 900) if errors else interval
-        time.sleep(backoff + random.uniform(-0.1, 0.1) * interval)
+        time.sleep(backoff * random.uniform(1.0, 1.1))
 
 
 def cmd_test_notify(args: argparse.Namespace) -> int:

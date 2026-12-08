@@ -133,10 +133,26 @@ class PortParseTests(unittest.TestCase):
     def test_dict_response(self):
         self.assertEqual(b.parse_ports(SAMPLE[0]), b.parse_ports(SAMPLE))
 
+    def test_missing_port_id_gets_distinct_ids(self):
+        data = [{"chargers": [
+            {"serialNumber": "S1", "portName": "Port - 1", "maxPower": 7200, "status": "AVAILABLE"},
+            {"serialNumber": "S2", "portName": "Port - 2", "maxPower": 7200, "status": "CHARGING"},
+            {"maxPower": 7200, "status": "CHARGING"},
+            {"maxPower": 7200, "status": "CHARGING", "portId": ""},
+        ]}]
+        ids = [p["id"] for p in b.parse_ports(data)]
+        self.assertEqual(ids[:2], ["S1:Port - 1", "S2:Port - 2"])
+        self.assertEqual(len(set(ids)), 4)
+        self.assertEqual(ids[2:], ["idx2", "idx3"])
+
+    def test_non_numeric_max_power_gives_zero_kw(self):
+        data = [{"chargers": [{"portId": "x", "maxPower": "n/a", "status": "AVAILABLE"}]}]
+        self.assertEqual(b.parse_ports(data)[0]["kw"], 0.0)
+
 
 class PortEventTests(unittest.TestCase):
-    P1, P2, P3, P4 = ("d9ac0aa1-4972-3e61-1307-300000208801", "d9ac0aa1-4972-3e61-1307-300000208861",
-                      "89639c33-ef53-44eb-1307-cb0f0c96114a", "f198cff2-5916-4b5d-1307-1ea239ed53ab")
+    P1, P2, P4 = ("d9ac0aa1-4972-3e61-1307-300000208801", "d9ac0aa1-4972-3e61-1307-300000208861",
+                  "f198cff2-5916-4b5d-1307-1ea239ed53ab")
 
     def ports(self, **over):
         ports = b.parse_ports(SAMPLE)
@@ -243,6 +259,39 @@ class PortsPollTests(unittest.TestCase):
         _, n, nt = self.poll(prev, self.data("CHARGING"))
         self.assertEqual(n.call_args.args[1], "10.4 kW Port 2 taken")
         self.assertEqual(n.call_args.kwargs["priority"], "low")
+
+    def test_taken_routing_follows_config(self):
+        prev = b.merge_prev(None, b.parse_ports(SAMPLE))
+        for cfg, teams, phone in (({}, True, False),
+                                  ({"teams_when_taken": False, "notify_when_taken": True}, False, True)):
+            _, n, _ = self.poll(prev, self.data("CHARGING"), cfg=cfg)
+            self.assertEqual(n.call_args.kwargs["teams"], teams)
+            self.assertEqual(n.call_args.kwargs["phone"], phone)
+
+    def test_unavailable_route(self):
+        prev = b.merge_prev(None, b.parse_ports(SAMPLE))
+        _, n, _ = self.poll(prev, self.data("FAULTED"))
+        self.assertEqual(n.call_args.args[1], "10.4 kW Port 2 is unavailable (status: FAULTED)")
+        self.assertEqual(n.call_args.kwargs["priority"], "low")
+
+    def test_empty_response_raises_without_notify(self):
+        for bad in ({"foo": 1}, []):
+            with mock.patch.object(b, "notify") as n, mock.patch.object(b, "notify_teams") as nt:
+                with self.assertRaises(KeyError):
+                    b.handle_ports_poll({}, None, bad, set())
+            n.assert_not_called()
+            nt.assert_not_called()
+
+    def test_missing_port_ids_open_once(self):
+        data = [{"chargers": [
+            {"serialNumber": "A", "portName": "p", "maxPower": 7200, "status": "AVAILABLE"},
+            {"serialNumber": "B", "portName": "p", "maxPower": 7200, "status": "CHARGING"},
+        ]}]
+        prev, opens = None, 0
+        for _ in range(2):
+            (prev, _, _), _, nt = self.poll(prev, data)
+            opens += nt.call_count
+        self.assertEqual(opens, 1)
 
     def test_new_status_printed_once(self):
         seen = set()
