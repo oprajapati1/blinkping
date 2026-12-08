@@ -21,6 +21,7 @@ import gzip
 import json
 import os
 import random
+import re
 import shlex
 import sys
 import time
@@ -236,6 +237,31 @@ def resolve(obj: Any, path: str) -> list[Any]:
                 nxt.append(node[part])
         nodes = nxt
     return nodes
+
+
+# ---------------------------------------------------------------- ports
+
+def parse_ports(data: Any, labels: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Per-port view of a linked-locations response (list or its first dict)."""
+    labels = labels or {}
+    loc = data[0] if isinstance(data, list) and data else data
+    chargers = loc.get("chargers") if isinstance(loc, dict) else None
+    ports: list[dict[str, Any]] = []
+    for c in chargers or []:
+        if not isinstance(c, dict):
+            continue
+        pid = str(c.get("portId", ""))
+        kw = float(c.get("maxPower") or 0) / 1000
+        name = str(c.get("portName") or "")
+        serial = str(c.get("serialNumber") or "")
+        m = re.search(r"Port - (\d+)", name)
+        if m:
+            default = f"{kw:g} kW Port {m.group(1)}"
+        else:
+            default = f"{kw:g} kW #{serial[-3:]}"
+        ports.append({"id": pid, "label": labels.get(pid, default),
+                      "status": str(c.get("status") or ""), "kw": kw})
+    return ports
 
 
 # ---------------------------------------------------------------- notifications

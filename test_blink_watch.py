@@ -105,3 +105,32 @@ class WeeklySendTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _charger(serial, name, watts, port_id, status):
+    return {"serialNumber": serial, "portName": name, "maxPower": watts,
+            "portId": port_id, "status": status}
+
+
+SAMPLE = [{"chargers": [
+    _charger("BAE607063", "PORT-1", 7200, "d9ac0aa1-4972-3e61-1307-300000208801", "CHARGING"),
+    _charger("BAE607064", "PORT-1", 7200, "d9ac0aa1-4972-3e61-1307-300000208861", "CHARGING"),
+    _charger("BAE700869", "Series 7 Port - 1", 10400, "89639c33-ef53-44eb-1307-cb0f0c96114a", "CHARGING"),
+    _charger("BAE700869", "Series 7 Port - 2", 10400, "f198cff2-5916-4b5d-1307-1ea239ed53ab", "AVAILABLE"),
+]}]
+
+
+class PortParseTests(unittest.TestCase):
+    def test_labels(self):
+        ports = b.parse_ports(SAMPLE)
+        self.assertEqual([p["label"] for p in ports],
+                         ["7.2 kW #063", "7.2 kW #064", "10.4 kW Port 1", "10.4 kW Port 2"])
+        self.assertEqual([p["status"] for p in ports],
+                         ["CHARGING", "CHARGING", "CHARGING", "AVAILABLE"])
+
+    def test_label_override(self):
+        ports = b.parse_ports(SAMPLE, {"f198cff2-5916-4b5d-1307-1ea239ed53ab": "Back wall"})
+        self.assertEqual(ports[3]["label"], "Back wall")
+
+    def test_dict_response(self):
+        self.assertEqual(b.parse_ports(SAMPLE[0]), b.parse_ports(SAMPLE))
