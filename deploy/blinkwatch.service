@@ -1,0 +1,23 @@
+[Unit]
+Description=Blink charger watcher (blink_watch.py)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=blinkwatch
+WorkingDirectory=/opt/blinkwatch
+# active_start/active_end in config.json are office time, not the server's UTC clock.
+Environment=TZ=America/New_York
+ExecStart=/usr/bin/python3 -u /opt/blinkwatch/blink_watch.py run
+Restart=always
+RestartSec=60
+
+# Hardening: the service can only write its own folder (token.json rotates there).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/opt/blinkwatch
+
+[Install]
+WantedBy=multi-user.target

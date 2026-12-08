@@ -1,0 +1,10 @@
+request.curl
+config.json
+*.log
+__pycache__/
+token.json
+summary_state.json
+history.csv
+teams_url.txt
+.superpowers/
+*.tmp
