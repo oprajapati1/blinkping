@@ -132,5 +132,74 @@ class PortParseTests(unittest.TestCase):
         self.assertEqual(b.parse_ports(SAMPLE[0]), b.parse_ports(SAMPLE))
 
 
+class PortEventTests(unittest.TestCase):
+    P1, P2, P3, P4 = ("d9ac0aa1-4972-3e61-1307-300000208801", "d9ac0aa1-4972-3e61-1307-300000208861",
+                      "89639c33-ef53-44eb-1307-cb0f0c96114a", "f198cff2-5916-4b5d-1307-1ea239ed53ab")
+
+    def ports(self, **over):
+        ports = b.parse_ports(SAMPLE)
+        for p in ports:
+            if p["id"] in over:
+                p["status"] = over[p["id"]]
+        return ports
+
+    def prev(self, **over):
+        return {p["id"]: p["status"] for p in self.ports(**over)}
+
+    def kinds(self, prev, ports):
+        return [(k, p["id"]) for k, p in b.port_events(prev, ports)]
+
+    def test_first_poll_opens_available(self):
+        ports = self.ports()
+        self.assertEqual(b.port_events(None, ports), [("open", ports[3])])
+
+    def test_charging_to_available_is_open(self):
+        self.assertEqual(self.kinds(self.prev(**{self.P1: "CHARGING"}), self.ports(**{self.P1: "AVAILABLE", self.P4: "CHARGING"})),
+                         [("open", self.P1)])
+
+    def test_available_to_charging_is_taken(self):
+        self.assertEqual(self.kinds(self.prev(), self.ports(**{self.P4: "CHARGING"})), [("taken", self.P4)])
+
+    def test_available_to_suspended_is_taken(self):
+        self.assertEqual(self.kinds(self.prev(), self.ports(**{self.P4: "SUSPENDED_EV"})), [("taken", self.P4)])
+
+    def test_available_to_faulted_is_unavailable(self):
+        self.assertEqual(self.kinds(self.prev(), self.ports(**{self.P4: "FAULTED"})), [("unavailable", self.P4)])
+
+    def test_charging_to_faulted_no_event(self):
+        self.assertEqual(self.kinds(self.prev(), self.ports(**{self.P1: "FAULTED"})), [])
+
+    def test_faulted_to_charging_no_event(self):
+        self.assertEqual(self.kinds(self.prev(**{self.P1: "FAULTED"}), self.ports()), [])
+
+    def test_two_open_in_one_poll(self):
+        got = self.kinds(self.prev(), self.ports(**{self.P1: "AVAILABLE", self.P2: "AVAILABLE"}))
+        self.assertEqual(got, [("open", self.P1), ("open", self.P2)])
+
+    def test_port_missing_from_ports_no_event(self):
+        prev = self.prev()
+        prev["gone"] = "AVAILABLE"
+        self.assertEqual(self.kinds(prev, self.ports()), [])
+
+    def test_port_absent_from_prev_counts_as_open(self):
+        prev = self.prev()
+        del prev[self.P4]
+        self.assertEqual(self.kinds(prev, self.ports()), [("open", self.P4)])
+
+    def test_is_occupied(self):
+        for s in ("CHARGING", "PREPARING", "FINISHING", "OCCUPIED", "SUSPENDED_EVSE"):
+            self.assertTrue(b.is_occupied(s), s)
+        for s in ("AVAILABLE", "FAULTED", "UNAVAILABLE", ""):
+            self.assertFalse(b.is_occupied(s), s)
+
+    def test_event_text(self):
+        p = dict(self.ports()[3])
+        self.assertEqual(b.event_text("open", p, 2, 4), ("\u26a1 10.4 kW Port 2 is open", "2 of 4 free. Go plug in."))
+        self.assertEqual(b.event_text("taken", p, 1, 4), ("10.4 kW Port 2 taken", "1 of 4 free."))
+        p["status"] = "FAULTED"
+        self.assertEqual(b.event_text("unavailable", p, 0, 4),
+                         ("10.4 kW Port 2 is unavailable (status: FAULTED)", "0 of 4 free."))
+
+
 if __name__ == "__main__":
     unittest.main()

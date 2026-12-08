@@ -264,6 +264,38 @@ def parse_ports(data: Any, labels: dict[str, str] | None = None) -> list[dict[st
     return ports
 
 
+OCCUPIED = {"CHARGING", "PREPARING", "FINISHING", "OCCUPIED"}
+
+
+def is_occupied(status: str) -> bool:
+    return status in OCCUPIED or status.startswith("SUSPENDED")
+
+
+def port_events(prev: dict[str, str] | None,
+                ports: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """Per-port transitions since the last poll, in `ports` order."""
+    events: list[tuple[str, dict[str, Any]]] = []
+    for p in ports:
+        now = p["status"]
+        before = None if prev is None else prev.get(p["id"])
+        if now == "AVAILABLE":
+            if before != "AVAILABLE":
+                events.append(("open", p))
+        elif before == "AVAILABLE":
+            events.append(("taken" if is_occupied(now) else "unavailable", p))
+    return events
+
+
+def event_text(kind: str, port: dict[str, Any], free: int, total: int) -> tuple[str, str]:
+    label = port["label"]
+    count = f"{free} of {total} free."
+    if kind == "open":
+        return f"\u26a1 {label} is open", f"{count} Go plug in."
+    if kind == "taken":
+        return f"{label} taken", count
+    return f"{label} is unavailable (status: {port['status']})", count
+
+
 # ---------------------------------------------------------------- notifications
 
 CLAIM_BUTTON = "🏃 I'm going (claim it)"
